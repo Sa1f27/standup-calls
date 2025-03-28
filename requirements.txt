@@ -8,3 +8,4 @@ SpeechRecognition
 groq
 pandas
 pyjwt
+#YOUR_GROQ_API_KEY
