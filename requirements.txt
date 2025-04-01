@@ -5,8 +5,7 @@ mysql-connector-python
 python-multipart 
 whisper 
 SpeechRecognition 
-groq
 pandas
 pyjwt
 python-docx
-#YOUR_GROQ_API_KEY
+openai
