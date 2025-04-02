@@ -1,0 +1,11 @@
+fastapi
+uvicorn 
+jinja2 
+mysql-connector-python 
+python-multipart 
+whisper 
+SpeechRecognition 
+groq
+pandas
+pyjwt
+#YOUR_GROQ_API_KEY

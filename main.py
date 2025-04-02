@@ -8,6 +8,11 @@ import jwt
 import pyodbc
 import whisper
 
+
+from pymongo import MongoClient
+from gridfs import GridFS
+import base64
+
 # Set your OpenAI API key
 from openai import OpenAI
 
@@ -173,6 +178,78 @@ def setup_database():
 # Initialize DB
 setup_database()
 
+
+# ==================================================
+#  MongoDB Connection (GridFS)
+# ==================================================
+
+def fetch_video_from_mongodb(batch: str, upload_date: Optional[str] = None) -> Optional[bytes]:
+    client = MongoClient(os.environ.get("MONGODB_URI", "mongodb://192.168.48.112:27017"))
+    db = client["video_storage"]
+    fs = GridFS(db)
+
+    query = {"metadata.batch": batch}
+    if upload_date:
+        try:
+            # Match date only (no time)
+            dt = datetime.strptime(upload_date, "%Y-%m-%d")
+            next_day = dt + timedelta(days=1)
+            query["uploadDate"] = {"$gte": dt, "$lt": next_day}
+        except ValueError:
+            raise HTTPException(status_code=400, detail="Invalid date format. Use YYYY-MM-DD.")
+
+    file_doc = db.fs.files.find_one(query, sort=[("uploadDate", -1)])
+    if not file_doc:
+        return None
+    return fs.get(file_doc["_id"]).read()
+
+
+@app.post("/mentor/fetch_transcript")
+async def mentor_fetch_transcript(
+    token: str = Form(...),
+    batch: str = Form(...),
+    upload_date: Optional[str] = Form(None)
+):
+    user = verify_token(token)
+    if user["role"] != "mentor":
+        raise HTTPException(status_code=403, detail="Not authorized")
+
+    video_bytes = fetch_video_from_mongodb(batch, upload_date)
+    if not video_bytes:
+        raise HTTPException(status_code=404, detail="No video found for this batch/date.")
+
+    temp_path = f"temp_{batch}_{datetime.utcnow().timestamp()}.mp4"
+    with open(temp_path, "wb") as f:
+        f.write(video_bytes)
+
+    try:
+        model = whisper.load_model("small")
+        result = model.transcribe(temp_path)
+        transcript = result.get("text", "")
+    finally:
+        if os.path.exists(temp_path):
+            os.remove(temp_path)
+
+    conn = get_db_connection()
+    cursor = conn.cursor()
+    try:
+        cursor.execute(
+            "INSERT INTO transcripts (mentor_email, batch, transcript) VALUES (?, ?, ?)",
+            (user["email"], batch, transcript)
+        )
+        conn.commit()
+    except pyodbc.Error as e:
+        raise HTTPException(status_code=500, detail=f"Database error: {str(e)}")
+    finally:
+        cursor.close()
+        conn.close()
+
+    return JSONResponse({"message": "Transcript stored successfully."})
+
+
+
+
+
 # ==================================================
 #  Utility & OpenAI Integration
 # ==================================================
@@ -267,6 +344,10 @@ def ask_random_questions():
     else:
         print("Not enough questions found")
         return []
+
+@app.get("/api/placeholder/{width}/{height}")
+async def get_placeholder(width: int, height: int):
+    return {"message": f"No placeholder at {width}x{height}"}
 
 
 # ==================================================
